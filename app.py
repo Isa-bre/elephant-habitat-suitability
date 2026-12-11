@@ -15,7 +15,6 @@ from rasterio.warp import transform_bounds
 from rasterio.transform import from_bounds
 from io import BytesIO
 from urllib.parse import quote, urlencode
-import geopandas as gpd
 
 st.set_page_config(
     page_title="Elephant Habitat Suitability",
@@ -495,10 +494,6 @@ SATELLITE_BASEMAP_URL = (
     "World_Imagery/MapServer/tile/{z}/{y}/{x}"
 )
 
-LCP_FGB_URL = (
-    "https://gislinkweb.blob.core.windows.net/"
-    "$web/Geosolutions/streamlit/KAZA_LCP_all_scenarios.fgb"
-)
 
 KAZA_GEOMETRY = KAZA_BOUNDARY_GEOJSON["features"][0]["geometry"]
 
@@ -660,76 +655,59 @@ def core_habitat_overlay_data(cog_url):
             [bounds[3], bounds[2]],
         ],
     )
-    @st.cache_data(show_spinner=False)
-    def connectivity_overlay_data(cog_url):
+
+
+@st.cache_data(show_spinner=False)
+def connectivity_overlay_data(cog_url):
+
+    response = requests.get(cog_url, timeout=60)
+    response.raise_for_status()
+
+    with MemoryFile(response.content) as memory_file:
+        with memory_file.open() as dataset:
+
+            rgb = dataset.read([1, 2, 3])
+
+            bounds = transform_bounds(
+                dataset.crs,
+                "EPSG:4326",
+                *dataset.bounds,
+            )
+
+    rgb = np.moveaxis(rgb, 0, 2)
+
+    # Make black pixels transparent
+    alpha = np.where(
+        np.all(rgb == [0, 0, 0], axis=2),
+        0,
+        255
+    ).astype(np.uint8)
     
-        response = requests.get(cog_url, timeout=60)
-        response.raise_for_status()
+    rgba = np.dstack([rgb, alpha])
     
-        with MemoryFile(response.content) as memory_file:
-            with memory_file.open() as dataset:
-    
-                rgb = dataset.read([1, 2, 3])
-    
-                bounds = transform_bounds(
-                    dataset.crs,
-                    "EPSG:4326",
-                    *dataset.bounds,
-                )
-    
-        rgb = np.moveaxis(rgb, 0, 2)
-    
-        alpha = np.where(
-            np.all(rgb == [0, 0, 0], axis=2),
-            0,
-            255,
-        ).astype(np.uint8)
-    
-        rgba = np.dstack([rgb, alpha])
-    
-        image = Image.fromarray(rgba, mode="RGBA")
-    
-        output = BytesIO()
-        image.save(output, format="PNG")
-    
-        encoded_image = base64.b64encode(
-            output.getvalue()
-        ).decode("ascii")
-    
-        return (
-            "data:image/png;base64," + encoded_image,
-            [
-                [bounds[1], bounds[0]],
-                [bounds[3], bounds[2]],
-            ],
-        )
-    
-    
-    @st.cache_data(show_spinner=False)
-    def load_lcp_data():
-    
-        gdf = gpd.read_file(LCP_FGB_URL)
-    
-        scenario_field = "Clles Scenario"
-    
-        return {
-            "Present Wet": gdf[gdf[scenario_field] == "Present Wet"],
-            "Present Dry": gdf[gdf[scenario_field] == "Present Dry"],
-            "Future Wet": gdf[gdf[scenario_field] == "Future Wet"],
-            "Future Dry": gdf[gdf[scenario_field] == "Future Dry"],
-        }
-    
-    
-    LCP_LAYERS = load_lcp_data()
-    
-    
-    LANDCOVER_CLIPPED_DATA_URL = clipped_landcover_data_url(
-        LANDCOVER_IMAGE_URL,
-        json.dumps(KAZA_GEOMETRY, separators=(",", ":")),
-        tuple(kaza_bbox),
+    image = Image.fromarray(rgba, mode="RGBA")
+
+    output = BytesIO()
+    image.save(output, format="PNG")
+
+    encoded_image = base64.b64encode(
+        output.getvalue()
+    ).decode("ascii")
+
+    return (
+        "data:image/png;base64," + encoded_image,
+        [
+            [bounds[1], bounds[0]],
+            [bounds[3], bounds[2]],
+        ],
     )
 
 
+LANDCOVER_CLIPPED_DATA_URL = clipped_landcover_data_url(
+    LANDCOVER_IMAGE_URL,
+    json.dumps(KAZA_GEOMETRY, separators=(",", ":")),
+    tuple(kaza_bbox),
+)
 
 
 def add_kaza_boundary(m):
@@ -2701,31 +2679,11 @@ if active_view == "Connectivity":
         )
         
         layer.add_to(connectivity_map)
-        
-    def add_lcp_layer(connectivity_map, scenario_name):
-
-        gdf = LCP_LAYERS.get(scenario_name)
-    
-        if gdf is None or gdf.empty:
-            return
-    
-        folium.GeoJson(
-            gdf,
-            name="Least-cost path",
-            show=True,
-            style_function=lambda feature: {
-                "color": "#CDE7BE",
-                "weight": 1,
-                "opacity": 1.0,
-            },
-        ).add_to(connectivity_map)
-        
 
     def build_connectivity_map(
         map_title,
         primary_layer,
         map_name,
-        lcp_scenario=None,
         extra_layers=None,
         show_core=False,
         height=430,
@@ -2742,11 +2700,6 @@ if active_view == "Connectivity":
             primary_layer,
             show=True,
         )
-        if lcp_scenario:
-            add_lcp_layer(
-                connectivity_map,
-                lcp_scenario
-            )
 
         for layer_name in extra_layers or []:
             add_connectivity_layer(
@@ -2782,44 +2735,20 @@ if active_view == "Connectivity":
                         map_title=spec[0],
                         primary_layer=spec[1],
                         map_name=f"{key_prefix}_{row_start}_{spec[2]}",
-                        lcp_scenario=spec[4],
                         extra_layers=spec[3],
                     )
 
-    st.markdown("### Accumulated movement-cost corridors")
+    st.markdown("### Corridor layers through time and seasons")
     st.caption(
-         "Least-cost paths and accumulated movement-cost corridors for present and future wet- and dry-season conditions."
+        "Compare present and future corridor availability in wet and dry seasons. "
+        "Core habitats are available in the layer list."
     )
     render_connectivity_grid(
         [
-            (
-                "Present Wet",
-                "Present Wet corridors",
-                "present_wet",
-                [],
-                "Present Wet",
-            ),
-            (
-                "Future Wet",
-                "Future Wet corridors",
-                "future_wet",
-                [],
-                "Future Wet",
-            ),
-            (
-                "Present Dry",
-                "Present Dry corridors",
-                "present_dry",
-                [],
-                "Present Dry",
-            ),
-            (
-                "Future Dry",
-                "Future Dry corridors",
-                "future_dry",
-                [],
-                "Future Dry",
-            ),
+            ("Present Wet", "Present Wet corridors", "present_wet", []),
+            ("Future Wet", "Future Wet corridors", "future_wet", []),
+            ("Present Dry", "Present Dry corridors", "present_dry", []),
+            ("Future Dry", "Future Dry corridors", "future_dry", []),
         ],
         "corridors",
     )
@@ -2845,16 +2774,17 @@ if active_view == "Connectivity":
     ],
 )
 
-    st.markdown("### Corridor quality classes")
+    st.markdown("### Quality layers through time and seasons")
     st.caption(
-        "Corridors classified into strong and moderate connectivity classes based on accumulated movement cost."
+        "Each map shows corridor quality for a present or future condition "
+        "in the wet or dry season. Core habitats are available in the layer list."
     )
     render_connectivity_grid(
         [
-            ("Present Wet", "Quality corridors – Present Wet", "quality_present_wet", [], None),
-            ("Future Wet", "Quality corridors – Future Wet", "quality_future_wet", [], None),
-            ("Present Dry", "Quality corridors – Present Dry", "quality_present_dry", [], None),
-            ("Future Dry", "Quality corridors – Future Dry", "quality_future_dry", [], None),
+            ("Present Wet", "Quality corridors – Present Wet", "quality_present_wet", []),
+            ("Future Wet", "Quality corridors – Future Wet", "quality_future_wet", []),
+            ("Present Dry", "Quality corridors – Present Dry", "quality_present_dry", []),
+            ("Future Dry", "Quality corridors – Future Dry", "quality_future_dry", []),
         ],
         "quality",
     )
@@ -2918,4 +2848,3 @@ if active_view == "Connectivity":
         ],
     )
     
-
