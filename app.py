@@ -660,49 +660,76 @@ def core_habitat_overlay_data(cog_url):
             [bounds[3], bounds[2]],
         ],
     )
-
     @st.cache_data(show_spinner=False)
-def connectivity_overlay_data(cog_url):
-
-    ...
+    def connectivity_overlay_data(cog_url):
     
-    return (
-        "data:image/png;base64," + encoded_image,
-        [
-            [bounds[1], bounds[0]],
-            [bounds[3], bounds[2]],
-        ],
+        response = requests.get(cog_url, timeout=60)
+        response.raise_for_status()
+    
+        with MemoryFile(response.content) as memory_file:
+            with memory_file.open() as dataset:
+    
+                rgb = dataset.read([1, 2, 3])
+    
+                bounds = transform_bounds(
+                    dataset.crs,
+                    "EPSG:4326",
+                    *dataset.bounds,
+                )
+    
+        rgb = np.moveaxis(rgb, 0, 2)
+    
+        alpha = np.where(
+            np.all(rgb == [0, 0, 0], axis=2),
+            0,
+            255,
+        ).astype(np.uint8)
+    
+        rgba = np.dstack([rgb, alpha])
+    
+        image = Image.fromarray(rgba, mode="RGBA")
+    
+        output = BytesIO()
+        image.save(output, format="PNG")
+    
+        encoded_image = base64.b64encode(
+            output.getvalue()
+        ).decode("ascii")
+    
+        return (
+            "data:image/png;base64," + encoded_image,
+            [
+                [bounds[1], bounds[0]],
+                [bounds[3], bounds[2]],
+            ],
+        )
+    
+    
+    @st.cache_data(show_spinner=False)
+    def load_lcp_data():
+    
+        gdf = gpd.read_file(LCP_FGB_URL)
+    
+        scenario_field = "Clles Scenario"
+    
+        return {
+            "Present Wet": gdf[gdf[scenario_field] == "Present Wet"],
+            "Present Dry": gdf[gdf[scenario_field] == "Present Dry"],
+            "Future Wet": gdf[gdf[scenario_field] == "Future Wet"],
+            "Future Dry": gdf[gdf[scenario_field] == "Future Dry"],
+        }
+    
+    
+    LCP_LAYERS = load_lcp_data()
+    
+    
+    LANDCOVER_CLIPPED_DATA_URL = clipped_landcover_data_url(
+        LANDCOVER_IMAGE_URL,
+        json.dumps(KAZA_GEOMETRY, separators=(",", ":")),
+        tuple(kaza_bbox),
     )
 
 
-@st.cache_data(show_spinner=False)
-def load_lcp_data():
-
-    gdf = gpd.read_file(LCP_FGB_URL)
-
-    scenario_field = "Clles Scenario"
-
-    return {
-        "Present Wet": gdf[gdf[scenario_field] == "Present Wet"],
-        "Present Dry": gdf[gdf[scenario_field] == "Present Dry"],
-        "Future Wet": gdf[gdf[scenario_field] == "Future Wet"],
-        "Future Dry": gdf[gdf[scenario_field] == "Future Dry"],
-    }
-
-
-LCP_LAYERS = load_lcp_data()
-
-
-LANDCOVER_CLIPPED_DATA_URL = clipped_landcover_data_url(
-
-    
-
-
-LANDCOVER_CLIPPED_DATA_URL = clipped_landcover_data_url(
-    LANDCOVER_IMAGE_URL,
-    json.dumps(KAZA_GEOMETRY, separators=(",", ":")),
-    tuple(kaza_bbox),
-)
 
 
 def add_kaza_boundary(m):
