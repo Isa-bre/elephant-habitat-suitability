@@ -707,21 +707,21 @@ def connectivity_overlay_data(cog_url):
         ],
     )
     @st.cache_data(show_spinner=False)
-def load_lcp_data():
-
-    gdf = gpd.read_file(LCP_FGB_URL)
-
-    scenario_field = "Clles Scenario"
-
-    return {
-        "Present Wet": gdf[gdf[scenario_field] == "Present Wet"],
-        "Present Dry": gdf[gdf[scenario_field] == "Present Dry"],
-        "Future Wet": gdf[gdf[scenario_field] == "Future Wet"],
-        "Future Dry": gdf[gdf[scenario_field] == "Future Dry"],
-    }
-
-
-LCP_LAYERS = load_lcp_data()
+    def load_lcp_data():
+    
+        gdf = gpd.read_file(LCP_FGB_URL)
+    
+        scenario_field = "Clles Scenario"
+    
+        return {
+            "Present Wet": gdf[gdf[scenario_field] == "Present Wet"],
+            "Present Dry": gdf[gdf[scenario_field] == "Present Dry"],
+            "Future Wet": gdf[gdf[scenario_field] == "Future Wet"],
+            "Future Dry": gdf[gdf[scenario_field] == "Future Dry"],
+        }
+    
+    
+    LCP_LAYERS = load_lcp_data()
 
 
 LANDCOVER_CLIPPED_DATA_URL = clipped_landcover_data_url(
